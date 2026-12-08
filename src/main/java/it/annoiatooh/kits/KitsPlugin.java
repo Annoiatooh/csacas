@@ -506,7 +506,7 @@ public final class KitsPlugin extends JavaPlugin implements Listener, TabExecuto
             try {
                 yaml.save(file);
             } catch (IOException exception) {
-                getLogger().severe("Impossibile salvare kits.yml: " + exception.getMessage());
+         Bukkit.getLogger().severe("Impossibile salvare kits.yml: " + exception.getMessage());
             }
         }
     }
