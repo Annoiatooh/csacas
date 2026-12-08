@@ -1,0 +1,17 @@
+name: CsacasKits
+version: 1.0.0
+main: it.annoiatooh.kits.KitsPlugin
+api-version: '1.21'
+author: Annoiatooh
+description: Gestione kit con GUI per staff e giocatori.
+commands:
+  adminkit:
+    description: Crea, visualizza e modifica i kit
+    usage: /adminkit <crea|lista|modifica> [nome]
+  kit:
+    description: Reclama, visualizza o personalizza un kit
+    usage: /kit <claim|preview|customize> <nome>
+permissions:
+  kits.admin:
+    description: Permette di creare e modificare i kit
+    default: op
