@@ -17,7 +17,6 @@ import org.bukkit.command.TabExecutor;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
-import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
@@ -181,6 +180,7 @@ public final class KitsPlugin extends JavaPlugin implements Listener, TabExecuto
                 if (!hasEmptyCursor(player)) {
                     return true;
                 }
+
                 KitData personal = store.loadPersonalKit(player.getUniqueId(), key);
                 openKitView(
                         player,
@@ -197,6 +197,7 @@ public final class KitsPlugin extends JavaPlugin implements Listener, TabExecuto
 
     private void claimKit(Player player, String key) {
         KitData kit = store.loadPersonalKit(player.getUniqueId(), key);
+
         if (kit == null) {
             kit = store.loadKit(key);
         }
@@ -236,6 +237,7 @@ public final class KitsPlugin extends JavaPlugin implements Listener, TabExecuto
                 displayName,
                 0
         );
+
         Inventory inventory = createMenu(
                 holder,
                 (customize ? "Personalizza: " : "Modifica kit: ") + displayName
@@ -246,7 +248,7 @@ public final class KitsPlugin extends JavaPlugin implements Listener, TabExecuto
         inventory.setItem(5, namedItem(Material.IRON_CHESTPLATE, "§bCorazza", "§7Slot armatura del kit"));
         inventory.setItem(6, namedItem(Material.IRON_LEGGINGS, "§bGambali", "§7Slot armatura del kit"));
         inventory.setItem(7, namedItem(Material.IRON_BOOTS, "§bStivali", "§7Slot armatura del kit"));
-        inventory.setItem(8, namedItem(Material.BOOK, "§eOggetti del kit", "§7Sposta gli oggetti negli slot vuoti sotto."));
+        inventory.setItem(8, namedItem(Material.BOOK, "§eOggetti del kit", "§7Sposta gli oggetti negli slot vuoti."));
 
         if (!customize) {
             inventory.setItem(45, namedItem(Material.BARRIER, "§cAnnulla", "§7Chiudi senza salvare"));
@@ -322,6 +324,7 @@ public final class KitsPlugin extends JavaPlugin implements Listener, TabExecuto
 
     private void renderKit(Inventory inventory, KitData kit) {
         ItemStack[] armor = kit.armor();
+
         for (int i = 0; i < 4; i++) {
             if (!isEmpty(armor[i])) {
                 inventory.setItem(i, armor[i].clone());
@@ -329,6 +332,7 @@ public final class KitsPlugin extends JavaPlugin implements Listener, TabExecuto
         }
 
         ItemStack[] items = kit.items();
+
         for (int i = 0; i < items.length; i++) {
             if (!isEmpty(items[i])) {
                 inventory.setItem(KIT_ITEM_SLOTS[i], items[i].clone());
@@ -339,12 +343,13 @@ public final class KitsPlugin extends JavaPlugin implements Listener, TabExecuto
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
         Inventory topInventory = event.getView().getTopInventory();
+
         if (!(topInventory.getHolder() instanceof MenuHolder holder)) {
             return;
         }
 
-        int rawSlot = event.getRawSlot();
         int topSize = topInventory.getSize();
+        int rawSlot = event.getRawSlot();
 
         if (holder.mode == MenuMode.ADMIN_LIST) {
             event.setCancelled(true);
@@ -355,4 +360,431 @@ public final class KitsPlugin extends JavaPlugin implements Listener, TabExecuto
                 return;
             }
 
-            if (rawSlot == 45 && holder*
+            if (rawSlot == 45 && holder.page > 0) {
+                openAdminList(player, holder.page - 1);
+            } else if (rawSlot == 53
+                    && (holder.page + 1) * 45 < store.kitKeys().size()) {
+                openAdminList(player, holder.page + 1);
+            } else {
+                String key = holder.kitSlots.get(rawSlot);
+                if (key != null) {
+                    openKitView(player, key, store.loadKit(key), MenuMode.PREVIEW);
+                }
+            }
+            return;
+        }
+
+        if (holder.mode == MenuMode.PREVIEW) {
+            event.setCancelled(true);
+            return;
+        }
+
+        if (!(event.getWhoClicked() instanceof Player player)) {
+            event.setCancelled(true);
+            return;
+        }
+
+        // Clic nell'inventario del giocatore: non va annullato.
+        if (rawSlot >= topSize) {
+            if ((holder.mode == MenuMode.ADMIN_EDITOR
+                    || holder.mode == MenuMode.CUSTOMIZE)
+                    && event.getClick().isShiftClick()
+                    && event.getCurrentItem() != null
+                    && !event.getCurrentItem().getType().isAir()) {
+                event.setCancelled(true);
+
+                int target = findFirstEmptyKitSlot(topInventory);
+
+                if (target == -1) {
+                    player.sendMessage("§cNon ci sono slot liberi nel kit.");
+                    return;
+                }
+
+                topInventory.setItem(target, event.getCurrentItem().clone());
+                event.setCurrentItem(null);
+            }
+            return;
+        }
+
+        boolean customize = holder.mode == MenuMode.CUSTOMIZE;
+
+        if (rawSlot == 49 && !customize) {
+            event.setCancelled(true);
+
+            if (!isEmpty(event.getCursor())) {
+                player.sendMessage("§cPrima svuota il cursore negli slot del kit.");
+                return;
+            }
+
+            store.saveKit(
+                    holder.kitKey,
+                    holder.displayName,
+                    readKit(topInventory)
+            );
+            player.sendMessage("§aKit §e" + holder.displayName + " §asalvato.");
+            player.closeInventory();
+            return;
+        }
+
+        if (rawSlot == 45 && !customize) {
+            event.setCancelled(true);
+            player.closeInventory();
+            player.sendMessage("§7Modifica annullata: nessuna modifica salvata.");
+            return;
+        }
+
+        if (!isEditableSlot(rawSlot)) {
+            event.setCancelled(true);
+        }
+    }
+
+    private int findFirstEmptyKitSlot(Inventory inventory) {
+        for (int slot = 9; slot <= 44; slot++) {
+            if (isEmpty(inventory.getItem(slot))) {
+                return slot;
+            }
+        }
+        return -1;
+    }
+
+    @EventHandler
+    public void onInventoryDrag(InventoryDragEvent event) {
+        Inventory topInventory = event.getView().getTopInventory();
+
+        if (!(topInventory.getHolder() instanceof MenuHolder holder)) {
+            return;
+        }
+
+        if (holder.mode == MenuMode.PREVIEW
+                || holder.mode == MenuMode.ADMIN_LIST) {
+            event.setCancelled(true);
+            return;
+        }
+
+        int topSize = topInventory.getSize();
+
+        for (int rawSlot : event.getRawSlots()) {
+            if (rawSlot < topSize && !isEditableSlot(rawSlot)) {
+                event.setCancelled(true);
+                return;
+            }
+        }
+    }
+
+    @EventHandler
+    public void onInventoryClose(InventoryCloseEvent event) {
+        if (!(event.getView().getTopInventory().getHolder() instanceof MenuHolder holder)) {
+            return;
+        }
+
+        if (holder.mode == MenuMode.CUSTOMIZE
+                && event.getPlayer() instanceof Player player) {
+            store.savePersonalKit(
+                    player.getUniqueId(),
+                    holder.kitKey,
+                    readKit(event.getView().getTopInventory())
+            );
+            player.sendMessage("§aDisposizione del kit §e"
+                    + holder.displayName
+                    + " §asalvata.");
+        }
+    }
+
+    private KitData readKit(Inventory inventory) {
+        ItemStack[] items = new ItemStack[36];
+
+        for (int i = 0; i < items.length; i++) {
+            items[i] = cloneOrNull(inventory.getItem(KIT_ITEM_SLOTS[i]));
+        }
+
+        ItemStack[] armor = new ItemStack[4];
+
+        for (int i = 0; i < armor.length; i++) {
+            armor[i] = cloneOrNull(inventory.getItem(i));
+        }
+
+        return new KitData(items, armor);
+    }
+
+    private boolean isEditableSlot(int slot) {
+        return (slot >= 0 && slot <= 3) || (slot >= 9 && slot <= 44);
+    }
+
+    private boolean hasEmptyCursor(Player player) {
+        if (!isEmpty(player.getItemOnCursor())) {
+            player.sendMessage("§cSposta prima l'oggetto che hai sul cursore, poi riprova.");
+            return false;
+        }
+        return true;
+    }
+
+    private boolean isValidKitName(String name) {
+        return name.length() <= 32
+                && name.matches("[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*");
+    }
+
+    private static String joinArgs(String[] args, int from) {
+        return String.join(" ", Arrays.copyOfRange(args, from, args.length)).trim();
+    }
+
+    private static boolean isEmpty(ItemStack item) {
+        return item == null || item.getType().isAir();
+    }
+
+    private static ItemStack cloneOrNull(ItemStack item) {
+        return isEmpty(item) ? null : item.clone();
+    }
+
+    private static ItemStack namedItem(Material material, String name, String... lore) {
+        ItemStack item = new ItemStack(material);
+        ItemMeta meta = item.getItemMeta();
+        meta.setDisplayName(name);
+        meta.setLore(Arrays.asList(lore));
+        item.setItemMeta(meta);
+        return item;
+    }
+
+    private static ItemStack[] armorContents(PlayerInventory inventory) {
+        return new ItemStack[]{
+                inventory.getHelmet(),
+                inventory.getChestplate(),
+                inventory.getLeggings(),
+                inventory.getBoots()
+        };
+    }
+
+    private static void setArmorSlot(PlayerInventory inventory, int slot, ItemStack item) {
+        switch (slot) {
+            case 0 -> inventory.setHelmet(item);
+            case 1 -> inventory.setChestplate(item);
+            case 2 -> inventory.setLeggings(item);
+            case 3 -> inventory.setBoots(item);
+            default -> throw new IllegalArgumentException("Armor slot: " + slot);
+        }
+    }
+
+    @Override
+    public List<String> onTabComplete(
+            CommandSender sender,
+            Command command,
+            String alias,
+            String[] args
+    ) {
+        if (command.getName().equalsIgnoreCase("adminkit")
+                && !(sender.isOp() || sender.hasPermission(ADMIN_PERMISSION))) {
+            return List.of();
+        }
+
+        if (args.length == 1) {
+            List<String> actions = command.getName().equalsIgnoreCase("adminkit")
+                    ? List.of("crea", "lista", "modifica", "elimina")
+                    : List.of("claim", "preview", "customize");
+
+            String prefix = args[0].toLowerCase(Locale.ROOT);
+            return actions.stream()
+                    .filter(value -> value.startsWith(prefix))
+                    .toList();
+        }
+
+        if (args.length >= 2
+                && (args[0].equalsIgnoreCase("modifica")
+                || args[0].equalsIgnoreCase("elimina")
+                || args[0].equalsIgnoreCase("delete")
+                || args[0].equalsIgnoreCase("claim")
+                || args[0].equalsIgnoreCase("preview")
+                || args[0].equalsIgnoreCase("customize"))) {
+            String prefix = String.join(
+                    " ",
+                    Arrays.copyOfRange(args, 1, args.length)
+            ).toLowerCase(Locale.ROOT);
+
+            return store.kitKeys().stream()
+                    .map(store::displayName)
+                    .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix))
+                    .toList();
+        }
+
+        return List.of();
+    }
+
+    private enum MenuMode {
+        ADMIN_LIST,
+        ADMIN_EDITOR,
+        PREVIEW,
+        CUSTOMIZE
+    }
+
+    private static final class MenuHolder implements InventoryHolder {
+        private final MenuMode mode;
+        private final String kitKey;
+        private final String displayName;
+        private final int page;
+        private final Map<Integer, String> kitSlots = new HashMap<>();
+        private Inventory inventory;
+
+        private MenuHolder(MenuMode mode, String kitKey, String displayName, int page) {
+            this.mode = mode;
+            this.kitKey = kitKey;
+            this.displayName = displayName;
+            this.page = page;
+        }
+
+        @Override
+        public Inventory getInventory() {
+            return inventory;
+        }
+    }
+
+    private record KitData(ItemStack[] items, ItemStack[] armor) {
+        private static KitData empty() {
+            return new KitData(new ItemStack[36], new ItemStack[4]);
+        }
+    }
+
+    private static final class KitStore {
+        private final File file;
+        private YamlConfiguration yaml;
+
+        private KitStore(File file) {
+            this.file = file;
+
+            if (!file.getParentFile().exists()
+                    && !file.getParentFile().mkdirs()) {
+                throw new IllegalStateException(
+                        "Impossibile creare la cartella dati del plugin."
+                );
+            }
+
+            yaml = YamlConfiguration.loadConfiguration(file);
+        }
+
+        private static String key(String name) {
+            return name.trim()
+                    .replaceAll("\\s+", " ")
+                    .toLowerCase(Locale.ROOT);
+        }
+
+        private boolean exists(String key) {
+            return yaml.isConfigurationSection("kits." + key);
+        }
+
+        private String displayName(String key) {
+            return yaml.getString("kits." + key + ".name", key);
+        }
+
+        private List<String> kitKeys() {
+            ConfigurationSection section =
+                    yaml.getConfigurationSection("kits");
+
+            if (section == null) {
+                return List.of();
+            }
+
+            return section.getKeys(false).stream()
+                    .sorted(Comparator.comparing(
+                            this::displayName,
+                            String.CASE_INSENSITIVE_ORDER
+                    ))
+                    .toList();
+        }
+
+        private ItemStack icon(String key) {
+            KitData data = loadKit(key);
+
+            for (ItemStack item : data.items()) {
+                if (!isEmpty(item)) {
+                    return item.clone();
+                }
+            }
+
+            for (ItemStack item : data.armor()) {
+                if (!isEmpty(item)) {
+                    return item.clone();
+                }
+            }
+
+            return new ItemStack(Material.CHEST);
+        }
+
+        private KitData loadKit(String key) {
+            return readData("kits." + key);
+        }
+
+        private KitData loadPersonalKit(UUID player, String key) {
+            String path = "players." + player + "." + key;
+            return yaml.isConfigurationSection(path)
+                    ? readData(path)
+                    : null;
+        }
+
+        private KitData readData(String path) {
+            ItemStack[] items = new ItemStack[36];
+            ItemStack[] armor = new ItemStack[4];
+
+            for (int i = 0; i < items.length; i++) {
+                items[i] = cloneOrNull(
+                        yaml.getItemStack(path + ".items." + i)
+                );
+            }
+
+            for (int i = 0; i < armor.length; i++) {
+                armor[i] = cloneOrNull(
+                        yaml.getItemStack(path + ".armor." + i)
+                );
+            }
+
+            return new KitData(items, armor);
+        }
+
+        private void saveKit(String key, String displayName, KitData data) {
+            String path = "kits." + key;
+            yaml.set(path, null);
+            yaml.set(path + ".name", displayName);
+            writeData(path, data);
+            save();
+        }
+
+        private void deleteKit(String key) {
+            yaml.set("kits." + key, null);
+            save();
+        }
+
+        private void savePersonalKit(UUID player, String key, KitData data) {
+            String path = "players." + player + "." + key;
+            yaml.set(path, null);
+            writeData(path, data);
+            save();
+        }
+
+        private void writeData(String path, KitData data) {
+            for (int i = 0; i < data.items().length; i++) {
+                if (!isEmpty(data.items()[i])) {
+                    yaml.set(
+                            path + ".items." + i,
+                            data.items()[i]
+                    );
+                }
+            }
+
+            for (int i = 0; i < data.armor().length; i++) {
+                if (!isEmpty(data.armor()[i])) {
+                    yaml.set(
+                            path + ".armor." + i,
+                            data.armor()[i]
+                    );
+                }
+            }
+        }
+
+        private void save() {
+            try {
+                yaml.save(file);
+            } catch (IOException exception) {
+                Bukkit.getLogger().severe(
+                        "Impossibile salvare kits.yml: "
+                                + exception.getMessage()
+                );
+            }
+        }
+    }
+}
